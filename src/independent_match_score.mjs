@@ -107,7 +107,7 @@ const select=(boards,game,milestone,source,knownId=null)=>{
 // Returns verified reading, false for matched score contradiction/ambiguous
 // identity, or null for coverage/unavailability. Never authorizes a trade.
 export async function fetchIndependentMatchScore(game,milestone,{fetcher=fetch,espnFeed,foxFeed=null,fixtureCache=activeFixtureCache,officialLoad=loadOfficialScores,market=null,requireKalshiLive=true}={}){
-  if((requireKalshiLive&&!game?.verifiedLive)||(!espnFeed&&!officialFallbackSport(game))||
+  if((requireKalshiLive&&!game?.verifiedLive)||(!espnFeed&&!officialFallbackSport(game)&&!foxFeed)||
     !Number.isFinite(Date.parse(milestone?.start_date||'')))return null;
   const dates=daysFor(Date.parse(milestone.start_date));
   const identifiedGame=contractBoundFixtureIdentity(game,milestone,market);
@@ -153,14 +153,18 @@ export async function fetchIndependentMatchScore(game,milestone,{fetcher=fetch,e
       `${prefix}/league/scores-segment/${day}?${foxQuery}${foxFeed==='cbk'?'&groupId=-4':''}`);
     return query(urls,'FOX Sports');
   };
-  // A confirmed ESPN absence triggers one retry, then the market's official
-  // public score source. An ESPN contradiction never triggers fallback.
+  // ESPN first, then the sport's official source, then FOX as last resort.
+  // A contradictory or ambiguous fixture never triggers another source.
   const matched=await espnRetryThenFox({espn,fox:null});
   if(matched!==null)return matched;
-  const readings=await officialLoad(game,milestone,{fetcher,
+  const lastResort=async()=>{try{return await fox()}catch{return null}};
+  if(!officialFallbackSport(game))return lastResort();
+  let readings;
+  try{readings=await officialLoad(game,milestone,{fetcher,
     matchFixture:r=>sameFixture(identifiedGame,milestone,r.homeAliases,r.awayAliases,r.time)});
+  }catch{return lastResort()}
   if(readings===false)return false;
-  if(!Array.isArray(readings))return null;
+  if(!Array.isArray(readings))return lastResort();
   const candidates=readings.filter(reading=>sameFixture(identifiedGame,milestone,
     reading.homeAliases,reading.awayAliases,reading.time));
   const distinct=[...new Map(candidates.map(c=>[c.eventId,c])).values()];
@@ -171,21 +175,21 @@ export async function fetchIndependentMatchScore(game,milestone,{fetcher=fetch,e
       other.period!==c.period||other.live!==c.live);
   }))return false;
   if(distinct.length>1)return false;
-  if(distinct.length!==1)return null;
+  if(distinct.length!==1)return lastResort();
   const reading=distinct[0];
-  if(!String(reading.eventId||'').trim())return null;
+  if(!String(reading.eventId||'').trim())return lastResort();
   if(reading.live!==true)return false;
   const clockless=reading.source==='BBC Sport'?!Number.isFinite(reading.elapsedMinute):
     reading.source==='NHL'&&!Number.isFinite(reading.seconds);
   if(clockless&&(!Number.isFinite(game.observedAt)||Date.now()-game.observedAt>10000||
     game.observedAt>Date.now()||!Number.isInteger(game.period)||
     (reading.source==='BBC Sport'?!Number.isFinite(game.soccerMinute):
-      !Number.isFinite(game.remainingSeconds))))return null;
+    !Number.isFinite(game.remainingSeconds))))return lastResort();
   const period=reading.period??(reading.source==='BBC Sport'&&clockless?game.period:null);
   if(!Number.isInteger(reading.home)||!Number.isInteger(reading.away)||
     !Number.isInteger(period)||
     (reading.source==='BBC Sport'?!Number.isFinite(reading.elapsedMinute)&&!clockless:
-      !Number.isFinite(reading.seconds)&&!clockless))return null;
+      !Number.isFinite(reading.seconds)&&!clockless))return lastResort();
   return {source:reading.source,eventId:reading.eventId,gameId:game.id,
     home:reading.home,away:reading.away,period,
     periods:reading.periods,seconds:reading.seconds,elapsedMinute:reading.elapsedMinute,

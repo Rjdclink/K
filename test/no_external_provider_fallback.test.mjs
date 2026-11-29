@@ -61,6 +61,44 @@ test('wrong teams and ambiguous fixtures fail closed; source scores need not equ
  assert.equal(uncertain,false);
 });
 
+test('CFB checks FOX only after two ESPN absences, when no official league fallback exists',async()=>{
+ const football={...g,sport:'CFB',type:'football_game',period:4,remainingSeconds:120};
+ const fixture={...m,type:'football_game',details:{league:'CFB'}};
+ const fox=foxScore();fox.sectionList[0].events[0].statusLine='4TH 2:00';
+ const calls=[],fetcher=async url=>{
+   calls.push(url);
+   return read(/espn/.test(url)?{events:[]}:/\/league\/scores\?/.test(url)?
+     {currentSelectionId:'2026-13-1'}:fox);
+ };
+ const proof=await fetchIndependentMatchScore(football,fixture,{fetcher,
+   espnFeed:'football/college-football',foxFeed:'cfb'});
+ assert.equal(proof?.source,'FOX Sports');
+ assert.equal(proof?.period,4);
+ assert.ok(calls.findIndex(url=>url.includes('foxsports.com'))>
+   calls.findLastIndex(url=>url.includes('espn.com')));
+});
+
+test('FOX is the last resort after ESPN and the sport-specific source are unavailable',async()=>{
+ const calls=[],fetcher=async url=>{
+  calls.push(url);return read(/espn/.test(url)?{events:[]}:foxScore(4,3));
+ };
+ const result=await fetchIndependentMatchScore(g,m,{fetcher,
+  espnFeed:'soccer/all',foxFeed:'soccer',officialLoad:async()=>{
+   calls.push('BBC unavailable');return null;
+  }});
+ assert.deepEqual([result?.source,result?.home,result?.away],['FOX Sports',4,3]);
+ assert.ok(calls.indexOf('BBC unavailable')>calls.findLastIndex(url=>url.includes('espn.com')));
+ assert.ok(calls.findIndex(url=>url.includes('foxsports.com'))>calls.indexOf('BBC unavailable'));
+});
+
+test('a contradictory sport-specific reading blocks FOX fallback',async()=>{
+ const calls=[],fetcher=async url=>{calls.push(url);return read({events:[]})};
+ const result=await fetchIndependentMatchScore(g,m,{fetcher,espnFeed:'soccer/all',foxFeed:'soccer',
+  officialLoad:async()=>false});
+ assert.equal(result,false);
+ assert.ok(calls.every(url=>url.includes('espn.com')));
+});
+
 test('ESPN first and BBC Sport second can verify one matched Kalshi game without sharing provider event IDs',()=>{
  const first={source:'ESPN',eventId:'espn-first',gameId:'foo',home:2,away:2};
  const second={source:'BBC Sport',eventId:'s-123456',gameId:'foo',home:3,away:3};

@@ -39,7 +39,7 @@ function harness(sport,{ageMs=61000,failSecond=false,legacyFirstClock=null,final
   const trace=[];
   let retired=retiredNo;
   const candidateAskTimeout={...noAskTimeout,
-   isRetired:async()=>retired,claimRecovery:async()=>false,
+   isRetired:async()=>retired,claimRecovery:async()=>true,
    available:async()=>{retired=false;}};
   const source=readFileSync(new URL('../src/index.mjs',import.meta.url),'utf8');
   const code=source.slice(source.indexOf('async function scanCollegeTotalNos('),source.indexOf('async function scan(cachedMilestones'));
@@ -256,13 +256,13 @@ test('college football, NFL and basketball never call final ESPN when executable
  }
 });
 
-test('a valid ESPN NO preflight is not permanently lost to an expired missing-orderbook timer',async()=>{
+test('a valid ESPN NO preflight resumes when its minute liquidity recheck is due',async()=>{
  for(const sport of ['NCAAB','CFB','NFL']){
   const h=harness(sport,{retiredNo:true});
   await h.scan(sport==='NCAAB'?'8:00':'5:30');
   assert.equal(h.proofs,1,sport+' must save its first independent proof');
   assert.equal(await h.scan(sport==='NCAAB'?'6:59':'4:59'),1,
-   sport+' must recheck live NO depth despite an earlier 30-second empty book');
+   sport+' must recheck live NO depth when the minute gate permits it');
   assert.ok(h.trace.includes('orderbook'),sport+' must query executable depth');
   assert.equal(h.proofs,2,sport+' must still require the second independent proof');
   assert.equal(h.orders,1,sport+' may buy only after live depth and fresh ESPN proof');

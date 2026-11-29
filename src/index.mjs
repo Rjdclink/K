@@ -57,7 +57,7 @@ import { sellQuote,cashoutQuote } from './sell.mjs';
 import {takerFeeSpec,manualPositionQuote,cashoutEstimate} from './manual_position.mjs';
 import { manualComboQuote } from './combo_manual.mjs';
 import { yesDepthAtAsk, bestYesAsk, bestAsksForTickers, createMissingAskProbe } from './orderbook.mjs';
-import {createNoAskTimeout,NO_ASK_GRACE_MS,NO_ASK_RETIRED} from './no_ask_timeout.mjs';
+import {createNoAskTimeout,NO_ASK_GRACE_MS,NO_ASK_RETIRED,marketExpired} from './no_ask_timeout.mjs';
 import {createNoFinalCheckpoint} from './no_final_checkpoint.mjs';
 import {createEntryRechecks,groupEntryRechecks} from './entry_rechecks.mjs';
 import {runEligibleFinalLeadChecks,finalLeadKey} from './final_lead_eligibility.mjs';
@@ -120,7 +120,7 @@ const noFinalCheckpoint=async options=>{
 };
 const noAskKey=c=>String(c.market?.ticker||c.ticker)+'\0'+String(c.state?.id||c.game?.id||c.game_id||c.milestone?.id);
 const waitingOnAsk=gap=>gap?.retired?NO_ASK_RETIRED:
-  'No executable ask; waiting '+Math.max(1,Math.ceil((NO_ASK_GRACE_MS-(gap?.elapsedMs||0))/1000))+'s before skip';
+  'No executable ask; waiting '+Math.max(1,Math.ceil((NO_ASK_GRACE_MS-(gap?.elapsedMs||0))/1000))+'s before minute rechecks';
 const recordDecision=decision=>executionAudit(decision).catch(e=>console.warn('Execution audit deferred:',e.message));
 const fillComboQueue=createFillComboQueue((fill,options)=>withApiPriority('normal',()=>checkCurrentHeldCombinations(fill,options)),
   {onError:(error,fill)=>console.warn('Post-fill combo check deferred:',fill?.market_ticker||'held positions',error.message)});
@@ -1398,11 +1398,14 @@ async function liveMilestone(id,options={}){
 }
 const eventCache=new Map();
 async function marketMap(tickers){
-  const map=new Map();const list=[...new Set(tickers)].filter(Boolean).filter(t=>{const cached=eventCache.get(t);if(cached&&Date.now()-cached.at<7000){map.set(t,cached.event);return false}return true});
+  const map=new Map();const list=[...new Set(tickers)].filter(Boolean).filter(t=>{const cached=eventCache.get(t);if(cached&&Date.now()-cached.at<7000){map.set(t,{...cached.event,markets:(cached.event.markets||[]).filter(m=>!marketExpired(m))});return false}return true});
   const started=Date.now(),chunks=[];
   for(let i=0;i<list.length;i+=35)chunks.push(list.slice(i,i+35));
   const results=await mapBatches(chunks,8,chunk=>kalshi('/events?'+new URLSearchParams({tickers:chunk.join(','),with_nested_markets:'true',limit:'200',status:'open'})));
-  for(const result of results)for(const e of result.events||[]){map.set(e.event_ticker,e);eventCache.set(e.event_ticker,{event:e,at:Date.now()})}
+  for(const result of results)for(const e of result.events||[]){
+    const open={...e,markets:(e.markets||[]).filter(m=>!marketExpired(m))};
+    map.set(e.event_ticker,open);eventCache.set(e.event_ticker,{event:open,at:Date.now()});
+  }
   if(list.length>100)console.info('Event market map:',JSON.stringify({tickers:list.length,requests:chunks.length,elapsedMs:Date.now()-started}));
   for(const [ticker,item] of eventCache)if(Date.now()-item.at>30000)eventCache.delete(ticker);return map;
 }
@@ -2667,6 +2670,10 @@ async function watchLeadWindows(until){
               decision.stage='first_external_verification';
               await leadFirstCheck({...first},milestone,market);
               decision.stage='ask_liquidity';
+              if(await noAskTimeout.isRetired({market,game:first},'yes')&&
+                !await noAskTimeout.claimRecovery({market,game:first},'yes')){
+                decision.detail=NO_ASK_RETIRED;continue;
+              }
               const offered=await recoverSummaryAsk(market,{fresh:true});
               decision.market=offered||market;
               if(!hasAsk(offered)){
@@ -2782,6 +2789,10 @@ async function watchReadyOverTickets(until,{onlyTickers=null,once=false}={}){
           if(!event||event.category!=='Sports')continue;
           const listed=(event.markets||[]).find(m=>m.ticker===ticket.ticker&&m.event_ticker===eventTicker);
           if(!listed)continue;
+          if(await noAskTimeout.isRetired({market:listed,game:state},'yes')&&
+            !await noAskTimeout.claimRecovery({market:listed,game:state},'yes')){
+            detail=NO_ASK_RETIRED;continue;
+          }
           // Kalshi's own score cannot veto an independently crossed OVER.
           // The subsequent proof reads the source first and checks the cushion.
           stage='score_verification';
@@ -3528,10 +3539,14 @@ async function scanCollegeTotalNos(games,events,sport,signalSink=null,phase='all
         report(c,'Entry blocked: 30 seconds of elapsed time has not passed');continue;
       }
       const current=(await kalshi('/markets/'+encodeURIComponent(c.market.ticker))).market;
-      if(!sameSportsContract(current,c.market)||!qualifies(fresh,current,{externalPending:true})){
+      if((current?.close_time&&Date.parse(current.close_time)<=Date.now())||!sameSportsContract(current,c.market)||!qualifies(fresh,current,{externalPending:true})){
         report(c,'Entry blocked: market or score no longer qualifies');continue;
       }
       if(unresolved.rowCount){report(c,'Unresolved basketball/football NO order; new entry deferred');continue;}
+      if(await noAskTimeout.isRetired({market:current,game:fresh},'no')&&
+        !await noAskTimeout.claimRecovery({market:current,game:fresh},'no')){
+        report(c,NO_ASK_RETIRED);continue;
+      }
       // A stored valid first ESPN proof is not invalidated by a previously
       // empty orderbook. Check current executable NO depth immediately.
       const {orderbook_fp}=await kalshi('/markets/'+encodeURIComponent(current.ticker)+'/orderbook');
@@ -3796,11 +3811,15 @@ async function scanHockeyTotalNos(games,events,signalSink=null,phase='all'){
         report(c,'Entry blocked: external-check elapsed-time separation not yet met');continue;
       }
       const current=(await kalshi('/markets/'+encodeURIComponent(c.market.ticker))).market;
-      if(!sameSportsContract(current,c.market)||
+      if((current?.close_time&&Date.parse(current.close_time)<=Date.now())||!sameSportsContract(current,c.market)||
         !hockeyNoMarketSpec(fresh,current,{beforeWindow:true,externalPending:c.spec.period==='full_game'})){
         report(c,'Entry blocked: contract identity, NHL period or clock no longer matches');continue;
       }
       if(pending.rowCount){report(c,'Unresolved NHL NO order; new entry deferred');continue;}
+      if(await noAskTimeout.isRetired({market:current,game:fresh},'no')&&
+        !await noAskTimeout.claimRecovery({market:current,game:fresh},'no')){
+        report(c,NO_ASK_RETIRED);continue;
+      }
       // A stored valid first ESPN proof is not invalidated by a previously
       // empty orderbook. Check current executable NO depth immediately.
       const {orderbook_fp}=await kalshi('/markets/'+encodeURIComponent(current.ticker)+'/orderbook');
@@ -4139,11 +4158,15 @@ async function scanEarlyPeriodNos(games,events,signalSink=null,sport='NHL',phase
         report(c,'Entry blocked: 30-second elapsed-time separation not yet met');continue;
       }
       const current=(await kalshi('/markets/'+encodeURIComponent(c.market.ticker))).market;
-      if(!sameSportsContract(current,c.market)||!policy.spec(fresh,current)){
+      if((current?.close_time&&Date.parse(current.close_time)<=Date.now())||!sameSportsContract(current,c.market)||!policy.spec(fresh,current)){
         report(c,'Entry blocked: live contract identity, period or regulation clock changed');
         continue;
       }
       if(pending.rowCount){report(c,'Unresolved shared NO order; new entry deferred');continue;}
+      if(await noAskTimeout.isRetired({market:current,game:fresh},'no')&&
+        !await noAskTimeout.claimRecovery({market:current,game:fresh},'no')){
+        report(c,NO_ASK_RETIRED);continue;
+      }
       // A stored valid first ESPN proof is not invalidated by a previously
       // empty orderbook. Check current executable NO depth immediately.
       const {orderbook_fp}=await kalshi('/markets/'+encodeURIComponent(current.ticker)+'/orderbook');
@@ -4485,11 +4508,15 @@ async function scanSoccerTotalNos(games,events,signalSink=null,phase='all'){
         report(c,'Entry blocked: external-check elapsed-time separation not yet met');continue;
       }
       const current=(await kalshi('/markets/'+encodeURIComponent(c.market.ticker))).market;
-      if(!sameSportsContract(current,c.market)||
+      if((current?.close_time&&Date.parse(current.close_time)<=Date.now())||!sameSportsContract(current,c.market)||
         !soccerNoMarketSpec(fresh,current,{beforeWindow:true,externalPending:true})){
         report(c,'Entry blocked: soccer total contract or final match clock changed');continue;
       }
       if(pending.rowCount){report(c,'Unresolved soccer NO order; new entry deferred');continue;}
+      if(await noAskTimeout.isRetired({market:current,game:fresh},'no')&&
+        !await noAskTimeout.claimRecovery({market:current,game:fresh},'no')){
+        report(c,NO_ASK_RETIRED);continue;
+      }
       // A stored valid first ESPN proof is not invalidated by a previously
       // empty orderbook. Check current executable NO depth immediately.
       const {orderbook_fp}=await kalshi('/markets/'+encodeURIComponent(current.ticker)+'/orderbook');
@@ -5230,6 +5257,7 @@ async function scan(cachedMilestones,discoveryCount){
     ms=scanMilestones(refreshed.milestones,new Set([
       ...recentLive.map(row=>row.id),...refreshed.recoveredIds]));
     await upgradeTables();
+    await noAskTimeout.pruneExpired();
     await ensureScanStatus();const liveMap=await liveBatch(ms);
     const games=ms.map(m=>({milestone:m,state:gameState(m,liveMap.get(m.id))})).filter(g=>
       g.state.verifiedLive||Date.parse(g.milestone.start_date||'')>Date.now()-3600000);
@@ -5381,7 +5409,7 @@ async function scan(cachedMilestones,discoveryCount){
     for(const {milestone,state} of games){
       const candidates=[];
       if(eligibleForMarkets(state))for(const ticker of entryEventTickers(milestone,state)){const event=events.get(ticker);if(!event || !['Sports','Esports'].includes(event.category))continue;
-        for(const market of event.markets||[]){if(market.event_ticker!==event.event_ticker)continue;
+        for(const market of event.markets||[]){if(marketExpired(market)||market.event_ticker!==event.event_ticker)continue;
           const signal=overSignal(state,market)||golfSignal(state,market)||leadSignal(state,market)||additionalLeadSignal(state,market)||cricketLeadSignal(state,market)||earlyLeadSignal(state,market)||tennisSignal(state,market)||tableTennisSignal(state,market);if(signal)candidates.push({signal:signal.strategy==='lead'?{...signal,fraction:finalLeadFraction(state,state,signal,false)}:signal,event,market,state,milestone})}}
       // Only eligible team/game contracts enter scanner preflight or upgrades.
       allCandidates.push(...candidates.filter(c=>!filled.has(signalKey(c))&&allowsNewEntry(c.state,c.market)));
@@ -5398,7 +5426,7 @@ async function scan(cachedMilestones,discoveryCount){
       snapshotRows.get(state.id).leadWatch=eligibleForMarkets(state)?leadWatchReason(state):null;
     }
     // Only a trade with a qualified score/contract starts the no-ask timer.
-    // Retired contracts never reenter execution, while a different contract
+    // A live contract gets minute-spaced liquidity checks after two minutes, while a different contract
     // on the same game and a NO ask on the same ticker remain independent.
     // Start the first independent winner proof when its entry signal appears,
     // not after locating a seller. The sixty-second window must already exist
@@ -5406,7 +5434,7 @@ async function scan(cachedMilestones,discoveryCount){
     if(live())await mapBatches(allCandidates.filter(c=>c.signal.strategy==='lead'),6,
       async c=>{try{await leadFirstCheck({...c.state},c.milestone,c.market)}
         catch(e){console.warn('Lead first proof deferred:',c.market.ticker,e.message)}});
-    const yesCandidates=[...allCandidates,...upgradeCandidates];
+    const yesCandidates=[...allCandidates,...upgradeCandidates].filter(c=>!marketExpired(c));
     const executableSummaryAsk=m=>hasAsk(m)&&Number.isFinite(Number(m.yes_ask_dollars))&&
       Number(m.yes_ask_dollars)>0&&Number(m.yes_ask_dollars)<1;
     const retiredYes=live()?await noAskTimeout.retired(yesCandidates,'yes'):new Set();
@@ -5416,8 +5444,12 @@ async function scan(cachedMilestones,discoveryCount){
     for(const [key,gap] of emptyAge)if(gap.retired)retiredYes.add(key);
     // Check the live book even for a retired or newly expired candidate.
     // A stale summary ask or old timer cannot leave an eligible seller hidden.
-    const bookCandidates=live()?yesCandidates.filter(c=>retiredYes.has(noAskKey(c))||
-      !executableSummaryAsk(c.market)):[];
+    const bookCandidates=[];
+    if(live())for(const c of yesCandidates){
+      if(retiredYes.has(noAskKey(c))){
+        if(await noAskTimeout.claimRecovery(c,'yes'))bookCandidates.push(c);
+      }else if(!executableSummaryAsk(c.market))bookCandidates.push(c);
+    }
     if(bookCandidates.length){
       const quotes=await probeMissingAsks(bookCandidates.map(c=>c.market.ticker),tickers=>bestAsksForTickers(tickers,async tickers=>{
         const q=new URLSearchParams();tickers.forEach(ticker=>q.append('tickers',ticker));
@@ -5479,7 +5511,7 @@ async function scan(cachedMilestones,discoveryCount){
     // still-live market to enter a new window on a later scan, including when
     // ask liquidity appears after an earlier unfilled window.
     const aged=await pool.query(`DELETE FROM candidate_windows WHERE first_seen<now()-interval '10 minutes' RETURNING market_ticker,strategy`);
-    opportunities.push(...allCandidates.filter(stillEligible));
+    opportunities.push(...allCandidates.filter(c=>!marketExpired(c)&&stillEligible(c)));
     signals=allCandidates.length; // score/contract matches, even when the current book has no seller
     const checkedIds=new Set(marketGames.map(game=>game.milestone.id));
     const snapshots=[...snapshotRows.values()];

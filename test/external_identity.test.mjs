@@ -115,10 +115,27 @@ test('unaffected basketball and baseball over routes retain their FOX calendar f
   }
 });
 
-test('missing providers name the official source while FOX fixture parsing remains strict',async()=>{
+test('NFL total uses FOX after ESPN and NFL are unavailable, with the external score controlling the line',async()=>{
+  const game={...captured.game,home:0,away:0,homeUnits:0,awayUnits:0,homeName:'Alpha',awayName:'Beta'};
+  const board={sectionList:[{events:[{eventTime:captured.milestone.start_date,eventStatus:1,statusLine:'2ND 2:31',
+    entityLink:{layout:{tokens:{homeUri:'a',awayUri:'b'}}},upperTeam:{uri:'b',imageAltText:'Beta',score:10},
+    lowerTeam:{uri:'a',imageAltText:'Alpha',score:10}}]}]};
+  const calls=[],total={event_ticker:'KXNFLLTOTAL-TEST',floor_strike:19.5};
+  const result=await verifyIndependentOverDecision(game,captured.milestone,{market:total,fetcher:async url=>{
+    calls.push(url);
+    if(url.includes('foxsports.com'))return {ok:true,json:async()=>url.includes('/league/scores?')?
+      {currentSelectionId:'2026-8-1'}:board};
+    return {ok:false,status:404};
+  }});
+  assert.equal(result,true);
+  assert.ok(calls.some(url=>url.includes('nfl.com/scores')));
+  assert.ok(calls.findIndex(url=>url.includes('foxsports.com'))>calls.findIndex(url=>url.includes('nfl.com/scores')));
+});
+
+test('missing official and FOX providers report external unavailability while FOX fixture parsing remains strict',async()=>{
   const game=structuredClone(captured.game);
   assert.equal(await verifyIndependentOverDecision(game,captured.milestone,{market,fetcher:async()=>({ok:false,status:404})}),null);
-  assert.match(game.verificationIssue,/official score source unavailable/);
+  assert.match(game.verificationIssue,/External verification unavailable:.*FOX Sports/);
   const event=foxBoard.sectionList[0].events[0];
   assert.equal(foxMatches({sectionList:[{events:[{...event,statusLine:'2ND 12:00'}]}]},captured.game,captured.milestone)[0].clockOk,true);
   assert.equal(foxMatches({sectionList:[{events:[{...event,statusLine:'1ST 2:31'}]}]},captured.game,captured.milestone)[0].stale,true);
