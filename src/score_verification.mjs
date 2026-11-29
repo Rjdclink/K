@@ -519,13 +519,17 @@ export async function verifyIndependentOverDecision(game,milestone,options={}){
   if(nba!==null)return nba;
   if(preferred!==null)return preferred;
   if(retried!==null)return retried;
+  const foxLast=async()=>{
+    const result=await verifyExistingOver(game,milestone,{...rankedOptions,source:'FOX'});
+    if(result===null&&unavailableReasons.length)game.verificationIssue='External verification unavailable: '+[...new Set(unavailableReasons)].join('; ');
+    return result;
+  };
   if(knownGap){
     const named=contractBoundFixtureIdentity(game,milestone,options.market);
     const readings=await loadOfficialScores(game,milestone,{...rankedOptions,
       matchFixture:r=>sameFixture(named,milestone,r.homeAliases,r.awayAliases,r.time)});
-    if(!Array.isArray(readings)){
-      game.verificationIssue='ESPN fixture absent; official score source unavailable';return null;
-    }
+    if(readings===false)return false;
+    if(!Array.isArray(readings))return foxLast();
     const candidates=readings.filter(r=>sameFixture(named,milestone,r.homeAliases,
       r.awayAliases,r.time));
     const matches=[...new Map(candidates.map(r=>[r.eventId,r])).values()];
@@ -535,15 +539,15 @@ export async function verifyIndependentOverDecision(game,milestone,options={}){
         other.period!==r.period||other.live!==r.live);
     }))return false;
     if(matches.length>1)return false;
-    if(!matches.length){game.verificationIssue='No exact live fixture on official score source';return null}
+    if(!matches.length)return foxLast();
     const match=matches[0];
     if(!match.live||!Number.isInteger(match.period)||
       Number.isInteger(game.period)&&match.period!==game.period)return false;
-    if(playerOverSpec(game,options.market))return null;
+    if(playerOverSpec(game,options.market))return foxLast();
     // A soccer full-game total needs a documented goal timeline to establish
     // that its line was passed; the alternate source's score alone cannot supply one.
     if(/soccer/.test(game.type)&&/TOTAL$/.test(String(options.market?.event_ticker||'').split('-')[0]))return null;
-    if(periodValue(game,options.market)&&!periodValue({...game,periodScores:match.periods},options.market))return null;
+    if(periodValue(game,options.market)&&!periodValue({...game,periodScores:match.periods},options.market))return foxLast();
     return scoreAgreement(game,[[match]],options);
   }
   // Non-gap leagues keep their existing CBS/Yahoo/FOX fallback order.
@@ -551,9 +555,7 @@ export async function verifyIndependentOverDecision(game,milestone,options={}){
     const result=await alternateCheck(source,game,milestone,options);
     if(result!==null)return result;
   }
-  const fox=await verifyExistingOver(game,milestone,{...rankedOptions,source:'FOX'});
-  if(fox===null&&unavailableReasons.length)game.verificationIssue='External verification unavailable: '+[...new Set(unavailableReasons)].join('; ');
-  return fox;
+  return foxLast();
 }
 // Retired source: kept as a harmless compatibility entry point for callers.
 // No Sportradar requests may occur in any verification path.

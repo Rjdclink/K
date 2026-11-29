@@ -155,37 +155,41 @@ function harness({canVerify=true,hasSeller=true,unprofitable=false,initialAgeMs=
   };
 }
 
-test('a saved independent soccer preflight keeps checking live NO liquidity after the 30-second empty-book timer',async()=>{
- let elapsed=0,firstAt=null;
+test('a saved independent soccer preflight checks live NO liquidity once a minute after two minutes',async()=>{
+ let elapsed=0,firstAt=null,lastProbe=-Infinity;
  const gate={
-  claimRecovery:async()=>false,
-  isRetired:async()=>firstAt!==null&&elapsed-firstAt>=30_000,
+  claimRecovery:async()=>{if(elapsed-lastProbe<60_000)return false;lastProbe=elapsed;return true},
+  isRetired:async()=>firstAt!==null&&elapsed-firstAt>=120_000,
   observeMissing:async()=>{
    if(firstAt===null)firstAt=elapsed;
    const age=elapsed-firstAt;
-   return {retired:age>=30_000,elapsedMs:Math.min(30_000,age)};
+   return {retired:age>=120_000,elapsedMs:Math.min(120_000,age)};
   },
   available:async()=>{},retired:async()=>new Set(),missing:async()=>new Map()
  };
  const h=harness({hasSeller:false,noAskPolicy:gate});
  assert.equal(await h.scan(540),0,'first ESPN score check remains scheduled');
  assert.equal(h.windows.size,1);
- assert.equal(await h.scan(479),0,'first missing NO ask begins its 30-second grace');
+ assert.equal(await h.scan(479),0,'first missing NO ask begins its two-minute grace');
  assert.equal(h.trace.filter(t=>t==='orderbook').length,1);
- elapsed=29_999;
- assert.equal(await h.scan(479),0,'another probe may occur within the 30-second grace');
+ elapsed=119_999;
+ assert.equal(await h.scan(479),0,'another probe may occur within the two-minute grace');
  assert.equal(h.trace.filter(t=>t==='orderbook').length,2);
- elapsed=30_000;
- assert.equal(await h.scan(479),0,'still no seller after thirty real seconds');
+ elapsed=120_000;
+ assert.equal(await h.scan(479),0,'still no seller after two real minutes');
  assert.equal(h.trace.filter(t=>t==='orderbook').length,3,
-   'verified preflight must remain eligible for a live book recheck');
+   'verified preflight receives its first minute-gated live book recheck');
+ elapsed=179_999;await h.scan(479);
+ assert.equal(h.trace.filter(t=>t==='orderbook').length,3);
+ elapsed=180_000;await h.scan(479);
+ assert.equal(h.trace.filter(t=>t==='orderbook').length,4);
  assert.equal(h.verifications,1,'without executable depth, no final ESPN check or order occurs');
  assert.match((h.dashboard.get(milestone.id)||[]).find(x=>x.ticker===market.ticker)?.execution||'',
    /Verified ESPN preflight retained; no executable NO seller/);
  assert.equal(h.orders,0);
 });
 
-test('a valid live NO quote remains tradable after a previous empty-book timer expires',async()=>{
+test('a valid live NO quote remains tradable at the next minute liquidity recheck',async()=>{
  let retired=true,claims=0,clears=0;
  const gate={
   isRetired:async()=>retired,
@@ -196,10 +200,10 @@ test('a valid live NO quote remains tradable after a previous empty-book timer e
  };
  const h=harness({noAskPolicy:gate});
  assert.equal(await h.scan(540),0,'first independent ESPN proof is never blocked by an old no-ask timer');
- assert.equal(await h.scan(479),1,'confirmed executable NO quote does not expire at the 30-second limit');
+ assert.equal(await h.scan(479),1,'confirmed executable NO quote clears an old timer on its due recheck');
  assert.equal(h.verifications,2);
  assert.equal(h.orders,1);
- assert.equal(claims,0,'a prior no-seller timer must never block the immediate live book query');
+ assert.equal(claims,1,'the old timer permits one due live book query');
  assert.ok(clears>=1,'live orderbook depth clears the previous missing-ask record');
  assert.equal(retired,false);
  const final=(h.dashboard.get(milestone.id)||[]).find(x=>x.ticker===market.ticker);
