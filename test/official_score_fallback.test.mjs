@@ -64,6 +64,32 @@ test('two distinct BBC proofs work when ESPN does not list the soccer fixture',a
  assert.equal(pairedFreshEspnSoccerNo(first,first,game),false);
  assert.equal(pairedFreshEspnSoccerNo(first,second,game),true);
 });
+test('soccer NO retries absent ESPN then checks BBC before a fully clocked FOX score',async()=>{
+ const calls=[];
+ const fox={sectionList:[{events:[{eventTime:start,eventStatus:1,statusLine:"90+3'",
+  entityLink:{layout:{tokens:{id:'43210',homeUri:'alpha',awayUri:'beta'}}},
+  upperTeam:{uri:'alpha',longName:'Alpha',score:2},
+  lowerTeam:{uri:'beta',longName:'Beta',score:1}}]}]};
+ const fetcher=async url=>{
+  calls.push(url);
+  if(url.includes('espn.com'))return {ok:true,headers:new Headers({age:'0'}),json:async()=>({events:[]})};
+  if(url.includes('bbc.com'))return {ok:false,headers:new Headers({age:'0'})};
+  return {ok:true,headers:new Headers({age:'0'}),json:async()=>fox};
+ };
+ const state={...game,soccerMinute:93,observedAt:Date.now()};
+ const first=await verifyFreshEspnSoccerNo(state,milestone,{fetcher});
+ const firstCalls=calls.slice();
+ const second=await verifyFreshEspnSoccerNo(state,milestone,{fetcher});
+ assert.deepEqual([first?.source,first?.home,first?.away,first?.period,
+  first?.elapsedMinute,first?.clockSource],['FOX Sports',2,1,2,93,'FOX Sports']);
+ assert.equal(pairedFreshEspnSoccerNo(first,second,state),true);
+ assert.ok(calls.filter(url=>url.includes('espn.com')).length>=4);
+ assert.ok(firstCalls.findIndex(url=>url.includes('bbc.com'))>firstCalls.findLastIndex(url=>url.includes('espn.com')));
+ assert.ok(firstCalls.findIndex(url=>url.includes('foxsports.com'))>firstCalls.findIndex(url=>url.includes('bbc.com')));
+ fox.sectionList[0].events[0].statusLine='garbled';
+ assert.equal(await verifyFreshEspnSoccerNo(state,milestone,{fetcher}),false,
+  'a FOX score without an independently published soccer clock cannot authorize NO');
+});
 test('NHL live score requires a matching gamecenter scoring timeline and clock',async()=>{
  const hockey={...game,type:'hockey_match',sport:'NHL',period:3,home:2,away:1,
   remainingSeconds:240};

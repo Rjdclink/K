@@ -23,12 +23,12 @@ function market(line,half=false){
  rules_primary:half?'If the total goals scored by Away and Home is more than '+line+' goals in the 1st Half of the Away vs Home professional EPL soccer game originally scheduled for Nov 21, 2026, then the market resolves to Yes.':
  'If over '+line+' goals are scored in the Away vs Home professional EPL soccer game originally scheduled for Nov 21, 2026 after 90 minutes plus stoppage time (does not include extra time or penalties), then the market resolves to Yes.'};
 }
-test('before 90 full-game accepts 2.5 cushions and the exact 2.5 line with one scored',()=>{
+test('before 90 full-game requires two remaining goals of cushion',()=>{
  for(const [h,a,yes,no] of [[0,0,2.5,1.5],[1,0,3.5,2.5],[1,1,4.5,3.5],
   [2,1,5.5,4.5],[2,2,6.5,5.5],[3,2,8.5,7.5],[4,2,9.5,8.5]]){
-  assert.equal(soccerTotalNo(game(h,a),market(yes))?.total,h+a>5?undefined:h+a);
-  assert.equal(soccerTotalNo(game(h,a),market(no))?.total,[1,5].includes(h+a)?h+a:undefined);
-  assert.equal(soccerTotalNo(game(h,a),market(yes),{beforeWindow:true})?.total,h+a>5?undefined:h+a);
+  assert.equal(soccerTotalNo(game(h,a),market(yes))?.total,h+a>=5?undefined:h+a);
+  assert.equal(soccerTotalNo(game(h,a),market(no))?.total,undefined);
+  assert.equal(soccerTotalNo(game(h,a),market(yes),{beforeWindow:true})?.total,h+a>=5?undefined:h+a);
  }
 });
 test('first-half keeps 2.5/3.5 cushion and never uses full-time added-time exception',()=>{
@@ -39,15 +39,21 @@ test('first-half keeps 2.5/3.5 cushion and never uses full-time added-time excep
  }
  assert.equal(soccerFirstHalfNo(game(0,0,"45+2'",'1st'),market(1.5,true)),null);
 });
-test('1.5 cushion first verifies by 89 minutes and enters only in live 90+ stoppage with up to five goals',()=>{
+test('live stoppage does not treat the nominal zero regulation clock as a known final whistle',()=>{
  for(const [h,a,line] of [[0,0,1.5],[1,0,2.5],[1,2,4.5],[2,2,5.5],[3,2,6.5]]){
   const g=game(h,a,"90+2'");
   assert.equal(soccerStoppageNoWindow(g),true);
-  assert.equal(soccerTotalNo(game(h,a,"89'"),market(line),{beforeWindow:true})?.total,
-    h+a<=5?h+a:undefined);
-  assert.equal(soccerTotalNo(g,market(line))?.total,h+a>5?undefined:h+a);
+  assert.equal(soccerTotalNo(game(h,a,"89'"),market(line),{beforeWindow:true}),null);
+  assert.equal(soccerTotalNo(g,market(line)),null);
+  assert.equal(soccerTotalNo(g,market(line+1))?.total,h+a>=5?undefined:h+a);
   assert.equal(soccerTotalNo(g,market(line-1))?.total,undefined);
  }
+});
+test('Chiba-Kashima entry replay rejects 4.5 at 3 goals, 5.5 at 4 and any NO at five',()=>{
+ assert.equal(soccerTotalNo(game(2,1,"90+3'"),market(4.5)),null);
+ assert.equal(soccerTotalNo(game(2,2,"90+5'"),market(5.5)),null);
+ assert.equal(soccerTotalNo(game(3,2,"90+10'"),market(6.5)),null);
+ assert.equal(soccerTotalNo(game(2,1,"90+3'"),market(5.5))?.total,3);
 });
 test('no entry at 90:00 without added time or in final/extra/paused/stale markets',()=>{
  const g=game(0,0,"90+2'");
@@ -84,6 +90,7 @@ test('independently verified scores choose the required pre-90 or 90+ cushion',(
  const proof={source:'ESPN',eventId:'match-id',gameId:milestone.id,home:2,away:2,live:true};
  assert.equal(soccerTotalNo(game(1,2),market(6.5),{external:proof})?.total,4);
  assert.equal(soccerTotalNo(game(1,2),market(7.5),{external:proof})?.total,4);
- assert.equal(soccerTotalNo(game(1,2,"90+2'"),market(5.5),{external:proof})?.total,4);
+ assert.equal(soccerTotalNo(game(1,2,"90+2'"),market(5.5),{external:proof}),null);
+ assert.equal(soccerTotalNo(game(1,2,"90+2'"),market(6.5),{external:proof})?.total,4);
  assert.equal(soccerTotalNo(game(1,2,"90+2'"),market(4.5),{external:proof}),null);
 });

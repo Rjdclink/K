@@ -78,9 +78,8 @@ export function soccerTotalNo(game,market,{beforeWindow=false,external=null}={})
   const spec=soccerNoMarketSpec(sourceGame,market,{beforeWindow});
   if(!spec)return null;
   const total=score.home+score.away;
-  if(total>5||!beforeWindow&&!fullGameNoScoreAllowed(sourceGame,total))return null;
-  // A full 2.5-goal cushion uses eight minutes through four goals.
-  // The 1.5-goal window enters only in confirmed live stoppage AFTER 90.
+  if(total>=5||!beforeWindow&&!fullGameNoScoreAllowed(sourceGame,total))return null;
+  // Keep at least two goals of cushion: the live 90+ clock has no known end.
   const window=goalNoWindow(sourceGame,market,total);
   if(!window)return null;
   // goalNoWindow has already validated the exact line, score and cushion.
@@ -108,6 +107,6 @@ export function independentSoccerTotalNoReading(scoreboard,game,milestone,market
 
 export async function verifyIndependentSoccerTotalNo(game,milestone,market,{fetcher=fetch}={}){
   if(!soccerNoMarketSpec(game,market,{beforeWindow:true,externalPending:true}))return null;
-  // ESPN first; if the exact fixture is absent, require a live matched BBC Sport score.
+  // ESPN first; an absent fixture may use BBC Sport, then a matched FOX score.
   return verifyFreshEspnSoccerNo(game,milestone,{fetcher,externalPending:true});
 }

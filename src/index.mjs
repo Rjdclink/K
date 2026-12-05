@@ -4358,7 +4358,7 @@ async function scanSoccerTotalNos(games,events,signalSink=null,phase='all'){
     const list=signalSink.get(candidate.state.id)||[];
     const item={strategy:'no',ticker:candidate.market.ticker,
       title:candidate.market.title||candidate.market.yes_sub_title||candidate.market.ticker,
-      reason:signal?.reason||'Rule: soccer full-game NO uses contract-specific 8m or live stoppage windows with a late five-goal cap',
+      reason:signal?.reason||'Rule: soccer full-game NO requires at least a 2.5-goal cushion and fewer than five goals',
       execution,...(candidate.finalCheck?{final_verification_attempted:true,
         final_verification_passed:candidate.finalCheck.ok===true,
         final_verification_checked_at:new Date(candidate.finalCheck.at||candidate.finalCheck.attemptedAt).toISOString()}:{}),

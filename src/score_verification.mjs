@@ -259,12 +259,17 @@ export function foxMatches(data,game,milestone,{identityOnly=false}={}){
       {home:score(home.score),away:score(away.score)},{identityOnly}))return [];
     const eventId=String(e.entityLink?.layout?.tokens?.id||'');
     const period=String(e.statusLine||'').match(/\b([1-4])(?:ST|ND|RD|TH)\b/i);
-    const reportedPeriod=period?Number(period[1]):NaN;
+    const soccerMinute=/soccer/.test(game.type)?soccerClockMinute(e.statusLine):NaN;
+    // FOX's soccer status is commonly a match minute (for example 90+3'),
+    // rather than a numbered half. Minute 45 is ambiguous without a label.
+    const soccerBase=String(e.statusLine||'').trim().match(/^(\d{1,3})(?::[0-5]\d)?['′]?(?:\+\d{1,2})?['′]?$/)?.[1];
+    const soccerPeriod=Number(soccerBase)<45?1:Number(soccerBase)>=46?2:NaN;
+    const reportedPeriod=period?Number(period[1]):Number.isFinite(soccerMinute)?soccerPeriod:NaN;
     const clock=String(e.statusLine||'').match(/\b\d{1,2}:\d{2}\b/)?.[0]||'';
     // A source still showing the previous period cannot veto an exact,
     // current independent scoreboard. A disagreement in the current period
     // remains a veto.
-    return [{source:'FOX Sports',eventId:/^\d+$/.test(eventId)?eventId:null,home:score(home.score),away:score(away.score),period:reportedPeriod,remainingSeconds:clockSeconds(clock),live:e.eventStatus===1,clockOk:clockCompatible(game,reportedPeriod,/soccer/.test(game.type)?e.statusLine:clock),stale:Number.isFinite(game.period)&&Number.isFinite(reportedPeriod)&&reportedPeriod<game.period}];
+    return [{source:'FOX Sports',eventId:/^\d+$/.test(eventId)?eventId:null,home:score(home.score),away:score(away.score),period:reportedPeriod,remainingSeconds:clockSeconds(clock),elapsedMinute:soccerMinute,live:e.eventStatus===1,clockOk:clockCompatible(game,reportedPeriod,/soccer/.test(game.type)?e.statusLine:clock),stale:Number.isFinite(game.period)&&Number.isFinite(reportedPeriod)&&reportedPeriod<game.period}];
   }));
 }
 export function scoreAgreement(game,bySource,market,{minimumOverValue,onOverValue}={}){
