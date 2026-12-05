@@ -64,8 +64,12 @@ const cachedEvent=(boards,source,id,game,milestone)=>{
       const home=teams.find(t=>token.homeUri&&t?.uri===token.homeUri),
         away=teams.find(t=>token.awayUri&&t?.uri===token.awayUri);
       if(!home||!away||home===away)return null;
+      const minute=/soccer/.test(game.type)?soccerClockMinute(e.statusLine):NaN;
+      const base=String(e.statusLine||'').trim().match(/^(\d{1,3})(?::[0-5]\d)?['′]?(?:\+\d{1,2})?['′]?$/)?.[1];
+      const half=Number(base)<45?1:Number(base)>=46?2:NaN;
       return {eventId:id,time:e.eventTime,home:Number(home.score),away:Number(away.score),
-        periods:[],period:NaN,live:e.eventStatus===1};
+        periods:[],period:Number.isFinite(minute)?half:NaN,
+        elapsedMinute:minute,live:e.eventStatus===1};
     });
   const valid=items.filter(Boolean);
   if(!valid.length)return null;

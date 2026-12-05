@@ -318,7 +318,7 @@ test('live 90+ stoppage NO still requires a first independent score check and 60
 
 test('soccer NO never stores an untrusted ESPN preflight',async()=>{
  for(const bad of [
-  {checkedAt:Date.now()-25000},{source:'FOX Sports'},
+  {checkedAt:Date.now()-25000},{source:'Sportradar'},
   {verificationPolicy:'old'},{live:false},{period:1},
   {elapsedMinute:NaN},{away:-1}
  ]){

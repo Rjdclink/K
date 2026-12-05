@@ -10,6 +10,7 @@ export function isFullGameGoalTotal(game,market){
 }
 export function fullGameNoScoreAllowed(game,total){
  if(!Number.isInteger(total)||total<0||total>5)return false;
+ if(String(game.type||game.sport_family).startsWith('soccer_')&&total>=5)return false;
  if(total<4)return true;
  if(String(game.type||game.sport_family).startsWith('soccer_'))
    return game.period===2&&Number.isFinite(game.soccerMinute)&&game.soccerMinute>=85;
@@ -20,16 +21,18 @@ export function goalNoWindow(game,market,total,{period='full_game'}={}){
  if(period!=='full_game'||!isFullGameGoalTotal(game,market)||
    !Number.isInteger(total)||total<0||total>5)return null;
  const soccer=String(game.type||game.sport_family).startsWith('soccer_');
+ // Soccer stoppage has no fixed end time. A 1.5-goal gap can be erased
+ // while the feed still reports a live 90+ clock, even though the nominal
+ // 90-minute regulation clock reads zero.
+ if(soccer&&total>=5)return null;
  const line=Number(market?.floor_strike),gap=line-total;
  if(!Number.isFinite(line)||!Number.isFinite(gap)||gap<1.5)return null;
- // An exact 2.5 NO line may absorb one more goal only at zero or one scored.
- if(line===2.5&&total===1)return soccer?
-   {firstSeconds:540,entrySeconds:480,waitSeconds:60}:
-   {firstSeconds:360,entrySeconds:300,waitSeconds:60};
+ if(line===2.5&&total===1&&!soccer)
+  return {firstSeconds:360,entrySeconds:300,waitSeconds:60};
  if(gap>=2.5)
   return {firstSeconds:540,entrySeconds:480,waitSeconds:60};
  if(gap>=1.5&&gap<2.5){
-  if(soccer)return {firstSeconds:60,entrySeconds:0,waitSeconds:60,stoppageOnly:true};
+  if(soccer)return null;
   return {firstSeconds:120,entrySeconds:60,waitSeconds:60};
  }
  return null;

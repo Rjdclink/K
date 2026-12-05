@@ -48,8 +48,8 @@ test('a full-game NO 2.5 line with two scored is excluded even in the eight-minu
  assert.equal(soccerTotalNo(game(420,2,0,83),market(2.5)),null);
  assert.equal(soccerTotalNo(game(120,2,0,88),market(2.5)),null);
  assert.equal(soccerTotalNo(game(480,1,0,82),market(2.5)),null);
- assert.ok(soccerTotalNo(game(420,1,0,83),market(2.5)),
-  'one more goal can be scored while NO 2.5 still wins');
+ assert.equal(soccerTotalNo(game(420,1,0,83),market(2.5)),null,
+  'a one-goal cushion cannot cover unpredictable additional goals');
  assert.ok(soccerTotalNo(game(420,2,0,83),market(4.5)),
   'the same game still qualifies for a genuine 2.5-goal cushion');
 });
@@ -71,7 +71,7 @@ test('soccer total NO checks BBC Sport after ESPN is unavailable',async()=>{
  assert.ok(urls.length>0);
  assert.ok(urls.some(url=>url.startsWith('https://site.api.espn.com/')));
  assert.ok(urls.some(url=>url.startsWith('https://www.bbc.com/')));
- assert.ok(urls.every(url=>/espn\.com|bbc\.com/.test(url)));
+ assert.ok(urls.some(url=>url.includes('foxsports.com')));
 });
 test('only exchange-identified whole-game 90-minutes-plus-stoppage soccer totals qualify',()=>{
   const state=game();
@@ -112,7 +112,7 @@ test('soccer full-game NO admits 4+ goals only with a full 3.5-goal cushion',()=
   const large=market(8.5),proof={source:'ESPN',eventId:'matched-soccer',home:2,away:2};
   assert.equal(soccerTotalNo(game(299,2,1),large)?.total,3);
   assert.equal(soccerTotalNo(game(299,2,2),large)?.total,4,'four scored with 4.5 cushion qualifies');
-  assert.equal(soccerTotalNo(game(299,3,2),large)?.total,5,'five scored can enter late');
+  assert.equal(soccerTotalNo(game(299,3,2),large),null,'five scored blocks every new soccer NO');
   assert.equal(soccerTotalNo(game(299,2,2),large,{beforeWindow:true})?.total,4,'preflight applies same cushion');
   assert.equal(soccerTotalNo(game(299,2,1),large,{external:proof})?.total,4,'independent score chooses actual four-goal cushion');
   assert.equal(soccerTotalNo(game(299,2,2),market(5.5),{external:{...proof,away:1}})?.total,3,'independent score remains authoritative');

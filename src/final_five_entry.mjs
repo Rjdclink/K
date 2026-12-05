@@ -44,7 +44,9 @@ export function finalFiveEntryEligible(game,{strategy,market}={}){
    Date.now()-proof.checkedAt<=15000&&validGoals(proof));
  const total=proofFresh?scoreTotal(proof):Number(game?.home)+Number(game?.away);
  const noWindow=strategy==='no'?goalNoWindow(game,market,total):null;
- if(fullGameNo&&(!proofFresh||!noWindow||!['ESPN','BBC Sport','NHL'].includes(proof.source)||!proof.eventId))return false;
+ if(fullGameNo&&(!proofFresh||!noWindow||
+   !(['ESPN','BBC Sport','NHL'].includes(proof.source)||soccer&&proof.source==='FOX Sports')||
+   !proof.eventId))return false;
  const useExternalClock=Boolean(noWindow&&proofFresh&&proof.clockSource!=='Kalshi');
  const gameClock=useExternalClock&&soccer&&Number.isFinite(proof.elapsedMinute)?
    {...game,soccerMinute:proof.elapsedMinute,

@@ -18,7 +18,8 @@ const clockMinute=value=>{
 };
 export function validFreshEspnSoccerNo(reading,game,now=Date.now(),{allowHistorical=false}={}){
  const checked=Number(reading?.checkedAt);
- return Boolean(['ESPN','BBC Sport'].includes(reading?.source)&&reading.verificationPolicy===SOCCER_ESPN_POLICY&&
+ return Boolean(['ESPN','BBC Sport','FOX Sports'].includes(reading?.source)&&reading.verificationPolicy===SOCCER_ESPN_POLICY&&
+  (reading.source!=='FOX Sports'||game?.period===2&&reading.clockSource==='FOX Sports')&&
   reading.gameId===game?.id&&String(reading.eventId||'').trim()&&
   typeof reading.requestId==='string'&&reading.requestId.length>=16&&
   reading.live===true&&reading.period===game?.period&&
@@ -58,7 +59,7 @@ const daysFor=start=>{
 // clocks, nonlive or ambiguous ESPN matches, and inconsistent provider results.
 // A covered league board is preferred; the general board is a fallback only
 // when that league board truly lacks an exact two-team fixture.
-export async function verifyFreshEspnSoccerNo(game,milestone,{fetcher=fetch,externalPending=false}={}){
+export async function verifyFreshEspnSoccerNo(game,milestone,{fetcher=fetch,externalPending=false,retryAbsent=true}={}){
  if(game)delete game.verificationIssue;
  const start=Date.parse(milestone?.start_date||'');
  if(game?.sport!=='Soccer'||!/^soccer_/.test(String(game.type||''))||
@@ -100,15 +101,21 @@ export async function verifyFreshEspnSoccerNo(game,milestone,{fetcher=fetch,exte
   if(found.length)break;
  }
  if(!found.length){
+  // A missing fixture or unavailable ESPN response gets one fresh retry.
+  // A located but contradictory or stale fixture is rejected below instead.
+  if(retryAbsent)return verifyFreshEspnSoccerNo(game,milestone,
+    {fetcher,externalPending,retryAbsent:false});
   game.verificationIssue=allRejected&&!retrieved?
    'ESPN soccer scoreboards could not be retrieved':
    'No exact matching fixture on the ESPN soccer scoreboard for this league and date';
-  const fallback=await fetchIndependentMatchScore(game,milestone,{fetcher,espnFeed:null});
-  if(fallback===false){game.verificationIssue='BBC Sport fixture is ambiguous or not live';return false}
-  if(!fallback){game.verificationIssue='ESPN fixture absent; BBC Sport unavailable or no exact live fixture';return null}
+  const fallback=await fetchIndependentMatchScore(game,milestone,{fetcher,espnFeed:null,foxFeed:'soccer'});
+  if(fallback===false){game.verificationIssue='Backup fixture is ambiguous or not live';return false}
+  if(!fallback){game.verificationIssue='ESPN fixture absent; BBC Sport and FOX Sports unavailable or unmatched';return null}
   if(fallback.live!==true||fallback.period!=null&&fallback.period!==game.period||
-    !Number.isInteger(fallback.home)||!Number.isInteger(fallback.away)){
-    game.verificationIssue='BBC Sport fixture period or score cannot be verified';return false;
+    !Number.isInteger(fallback.home)||!Number.isInteger(fallback.away)||
+    fallback.source==='FOX Sports'&&(!Number.isFinite(fallback.elapsedMinute)||
+      fallback.period!==game.period)){
+    game.verificationIssue='Backup fixture period, clock or score cannot be verified';return false;
   }
   const at=Date.now(),age=fallback.sourceAgeMs||0;
   const proof={...fallback,period:fallback.period??game.period,
